@@ -102,6 +102,37 @@ namespace SaveCloud.Core.Sync
 
         public ScanResult LastScan { get { lock (_view) return _scan; } }
 
+        /// <summary>Folder rules the server holds per game (games added by hand or found automatically on some PC).
+        /// With <paramref name="onlyNew"/>, just the ones this PC doesn't use yet.</summary>
+        public Dictionary<string, List<string>> RemoteRules(bool onlyNew = false)
+        {
+            lock (_view)
+                return _heads.Where(kv => kv.Value?.Rules != null && kv.Value.Rules.Count > 0)
+                             .Where(kv => !onlyNew || !_manifest.TryGetValue(kv.Key, out var mg)
+                                          || kv.Value.Rules.Any(r => !mg.Files.Any(f => f.Pattern == r)))
+                             .ToDictionary(kv => kv.Key, kv => kv.Value.Rules.ToList(), StringComparer.Ordinal);
+        }
+
+        /// <summary>Keys the rules returned by <see cref="RemoteRules"/>, to notice when they change.</summary>
+        public static string RulesKey(Dictionary<string, List<string>> rules)
+            => string.Join("\n", rules.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + string.Join("|", kv.Value)));
+
+        /// <summary>Results of a second pass replace the first pass's only where the second pass did something.</summary>
+        public static List<GameSyncResult> Merge(List<GameSyncResult> first, List<GameSyncResult> second)
+        {
+            var byGame = first.ToDictionary(r => r.Game, StringComparer.Ordinal);
+            foreach (var r in second)
+                if (r.Action != SyncAction.InSync || !byGame.ContainsKey(r.Game)) byGame[r.Game] = r;
+            return byGame.Values.ToList();
+        }
+
+        /// <summary>Never restored for folders that weren't in the manifest: files Windows would run or open as programs.</summary>
+        private static readonly HashSet<string> BlockedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".exe", ".dll", ".sys", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+            ".wsf", ".wsh", ".hta", ".msi", ".msp", ".lnk", ".url", ".reg", ".cpl", ".jar", ".appref-ms", ".library-ms",
+        };
+
         public class GameView
         {
             public string Name { get; set; }
@@ -395,6 +426,17 @@ namespace SaveCloud.Core.Sync
                 Logger.Warn($"Refusing to restore {name} revision {head.Revision} from {head.UploadedBy}: files outside its save folders: " +
                             string.Join(", ", outside.Take(5)));
                 return Result(name, SyncAction.Error, "The server copy has files outside this game's save folders, so it wasn't restored");
+            }
+
+            if (mg.Custom)
+            {
+                var risky = head.Files.Where(f => BlockedExtensions.Contains(Path.GetExtension(f.Path))).Select(f => f.Path).ToList();
+                if (risky.Count > 0)
+                {
+                    Logger.Warn($"Refusing to restore {name} revision {head.Revision} from {head.UploadedBy}: program files in the save: " +
+                                string.Join(", ", risky.Take(5)));
+                    return Result(name, SyncAction.Error, "The server copy contains program files, so it wasn't restored");
+                }
             }
 
             // Check placement before downloading anything.

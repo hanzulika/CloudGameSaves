@@ -38,6 +38,10 @@ namespace SaveCloud.Core
 
         // --- Sync behaviour ---
         public bool StartWithWindows { get; set; } = true;
+        /// <summary>Install new SaveCloud versions automatically (from the project's GitHub releases).</summary>
+        public bool AutoUpdate { get; set; } = true;
+        /// <summary>Release tag of the last update started, so a failed one isn't retried in a loop.</summary>
+        public string LastUpdateTried { get; set; }
         /// <summary>How many old revisions per game to keep on the server.</summary>
         public int HistoryToKeep { get; set; } = 10;
         /// <summary>How often to check the server for saves uploaded by another PC.</summary>

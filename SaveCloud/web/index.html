@@ -70,11 +70,12 @@
         <label class="toggle"><span><b>Start with Windows</b><small>Restores your newest saves every time you sign in.</small></span><input type="checkbox" data-setting="StartWithWindows"><i></i></label>
         <label class="toggle"><span><b>Leave launcher-synced games to their launcher</b><small>Steam, Epic, GOG, EA and Ubisoft sync some games themselves. Syncing twice can make the launcher ask which save to keep.</small></span><input type="checkbox" data-setting="SkipLauncherCloudGames"><i></i></label>
         <label class="toggle"><span><b>Sync settings files too</b><small>Graphics and keybinds. Usually differ per PC, so off by default.</small></span><input type="checkbox" data-setting="IncludeConfigFiles"><i></i></label>
+        <label class="toggle"><span><b>Update automatically</b><small>Installs new versions of SaveCloud in the background, never while a game is running.</small></span><input type="checkbox" data-setting="AutoUpdate"><i></i></label>
       </section>
 
       <section class="group">
         <h3>Game folders</h3>
-        <p class="muted small">Steam, Epic, GOG, Program Files and any <code>X:\Games</code> folder are found automatically. Add other folders that contain installed games.</p>
+        <p class="muted small">Every drive is searched for games automatically. Add a folder here only if a game in it still isn't found.</p>
         <ul class="list" id="roots"></ul>
         <button class="btn" id="addRoot" type="button"><svg class="ico" viewBox="0 0 24 24"><use href="#i-plus"/></svg>Add folder</button>
       </section>
@@ -107,8 +108,10 @@
           <button class="btn" data-cmd="openBackups" type="button">Local backups</button>
           <button class="btn" data-cmd="openLogs" type="button">Log files</button>
           <button class="btn" data-cmd="rescan" type="button">Rescan games</button>
+          <button class="btn" data-cmd="checkUpdate" type="button">Check for updates</button>
         </div>
         <p class="muted small" id="version"></p>
+        <p class="small" id="updateInfo"></p>
       </section>
     </div>
   </aside>

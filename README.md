@@ -5,8 +5,15 @@ Keeps your PC game saves in sync across computers through your own server, like 
 - **No setup per PC.** Install, and it finds your server through Tailscale and signs in with your Tailscale
   account. No addresses, passwords or keys.
 - **Finds games automatically** using the [Ludusavi manifest](https://github.com/mtkennerly/ludusavi-manifest)
-  (save locations for ~22,000 Windows games, sourced from PCGamingWiki). Steam, Epic, GOG, Program Files and
-  `X:\Games` libraries are detected; other folders can be added in Settings.
+  (save locations for ~22,000 Windows games, sourced from PCGamingWiki), launcher records, installed programs,
+  shortcuts, and a search of every drive for folders with a game engine or store SDK inside.
+- **Works out save folders by itself** for games the manifest doesn't cover: Unity (`AppData\LocalLow\<studio>\<game>`),
+  Unreal (`AppData\Local\<project>\Saved\SaveGames`), RPG Maker and Ren'Py save folders, folders named after the
+  game in Documents / My Games / Saved Games / AppData, save folders inside the game folder, and Steam emulator
+  folders. A folder found on one PC is used by every PC that has the game. "Wrong save folder" on a game's menu
+  undoes it.
+- **Updates itself** from this repository's releases (every push to `master` publishes one), never while a game
+  is running. Can be turned off in Settings.
 - **At sign-in** it downloads saves that another PC uploaded since last time. Unchanged games aren't downloaded again.
 - **When a game closes** it uploads that game's saves. A background check every 5 minutes catches games it
   couldn't track.
@@ -37,7 +44,11 @@ allowlist** (`--mode shared`); `--mode per-user` gives each login its own.
 
 ## Known limits
 
-- **Registry saves, Xbox/Game Pass (UWP) games**, and games missing from the manifest aren't synced.
+- **Registry saves** (including Unity games that only use PlayerPrefs) and **Xbox/Game Pass (UWP) games** aren't synced.
+- Unknown games with no engine/SDK footprint, and games that save to a folder with an unrelated name, still need
+  "Choose save folder" once. Other PCs with the game then use the same folder, unless it's outside the usual
+  per-user save locations (another drive, for example).
+- Updates trust whoever can publish releases on this GitHub repository: protect that account with 2FA.
 - **Steam Cloud games installed through Steam are skipped by default** so the two systems don't fight. This can
   be changed in Settings.
 - **Settings files (graphics, keybinds) aren't synced by default**, since they're usually PC-specific.

@@ -38,7 +38,9 @@ Name: "{userprograms}\SaveCloud"; Filename: "{app}\SaveCloud.exe"
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "SaveCloud"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
-Filename: "{app}\SaveCloud.exe"; Description: "Start SaveCloud"; Flags: nowait postinstall
+Filename: "{app}\SaveCloud.exe"; Description: "Start SaveCloud"; Flags: nowait postinstall skipifsilent
+; Automatic updates run silently: start the new version straight back up, in the tray.
+Filename: "{app}\SaveCloud.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im SaveCloud.exe"; Flags: runhidden; RunOnceId: "StopSaveCloud"

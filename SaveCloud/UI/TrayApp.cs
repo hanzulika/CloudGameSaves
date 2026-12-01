@@ -5,6 +5,7 @@ using SaveCloud.Core.Manifest;
 using SaveCloud.Core.Remote;
 using SaveCloud.Core.Scan;
 using SaveCloud.Core.Sync;
+using SaveCloud.Core.Update;
 using SaveCloud.Platform;
 using System;
 using System.Collections.Concurrent;
@@ -52,6 +53,15 @@ namespace SaveCloud.UI
         private volatile string _busy;
         private volatile bool _scanning = true;
         private DateTime? _lastSyncUtc;
+        /// <summary>Server folder rules the last scan used; a change means another PC found a folder for a game here.</summary>
+        private string _scannedRemoteRules = "";
+
+        // Updates (worker thread only, except the volatile status for the UI).
+        private static readonly TimeSpan UpdateCheckEvery = TimeSpan.FromHours(6);
+        private ReleaseInfo _update;
+        private string _updateFile;
+        private volatile string _updateState; // null, "available", "downloading", "ready", "failed"
+        private DateTime _nextUpdateCheck = DateTime.UtcNow.AddMinutes(1);
         private bool _notAuthorizedShown, _offlineShown;
 
         public TrayApp(bool background)
@@ -124,6 +134,13 @@ namespace SaveCloud.UI
                         catch (Exception ex) { Logger.Error(job.what + " failed", ex); }
                     }
 
+                    if (_config.AutoUpdate && now >= _nextUpdateCheck)
+                    {
+                        _nextUpdateCheck = now + UpdateCheckEvery;
+                        CheckForUpdate(install: true);
+                    }
+                    if (_updateFile != null && TryInstallUpdate()) return;
+
                     if (_connState == "connected" && _engine != null)
                     {
                         if (now >= nextPull)
@@ -188,8 +205,10 @@ namespace SaveCloud.UI
                     _engine.ReplaceScanner(_scanner);
                 }
                 var games = GameScanner.WithCustomGames(_manifest, _config.CustomGames);
+                _scanner.RemoteRules = _engine.RemoteRules();
                 var scan = _scanner.ScanAll(games, _cts.Token);
-                _engine.UpdateLocal(games, scan);
+                _engine.UpdateLocal(scan.AllGames ?? games, scan);
+                _scannedRemoteRules = SyncEngine.RulesKey(_engine.RemoteRules(onlyNew: true));
                 _processes.SetInstallFolders(scan.InstallPaths);
                 foreach (var s in scan.Skipped) Logger.Info("Skipped " + s);
             }
@@ -269,10 +288,69 @@ namespace SaveCloud.UI
             try
             {
                 var results = _engine.SyncAll(ct: _cts.Token);
+                // Another PC found the save folder of a game that's installed here: pick it up and sync again.
+                if (SyncEngine.RulesKey(_engine.RemoteRules(onlyNew: true)) != _scannedRemoteRules)
+                {
+                    Rescan();
+                    results = SyncEngine.Merge(results, _engine.SyncAll(ct: _cts.Token));
+                }
                 _lastSyncUtc = DateTime.UtcNow;
                 Summarize(results);
             }
             catch (Exception ex) when (HandleConnectionError(ex)) { }
+        }
+
+        // ---- updates ---------------------------------------------------------------------------------------------
+
+        /// <summary>Looks for a newer release; downloads it when <paramref name="install"/> (it's installed once no game runs).</summary>
+        private void CheckForUpdate(bool install)
+        {
+            try
+            {
+                var release = Updater.Check(_cts.Token);
+                if (release == null) { if (_updateFile == null) _updateState = null; return; }
+                _update = release;
+                if (release.Tag == _config.LastUpdateTried)
+                {
+                    // Already tried this one and we're still on the old version: don't loop. A newer release retries.
+                    Logger.Warn($"Update {release.Tag} was already tried and didn't take; skipping it");
+                    _updateState = "failed";
+                    return;
+                }
+                if (!install) { _updateState = "available"; return; }
+                _updateState = "downloading";
+                PushState();
+                Logger.Info($"Downloading SaveCloud {release.Version.ToString(3)}");
+                _updateFile = Updater.Download(release, _cts.Token);
+                _updateState = "ready";
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && _cts.IsCancellationRequested))
+            {
+                Logger.Warn($"Update check failed: {ex.Message}");
+                if (_updateState == "downloading") _updateState = "failed";
+            }
+            finally { PushState(); }
+        }
+
+        /// <summary>Runs the downloaded installer once no game is running and nothing is queued; true when the app should exit.</summary>
+        private bool TryInstallUpdate()
+        {
+            if (_processes.AnyRunning || !_queue.IsEmpty) return false;
+            try
+            {
+                _config.LastUpdateTried = _update?.Tag;
+                _config.Save();
+                Updater.Install(_updateFile);
+                OnUi(ExitThread);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Could not start the update", ex);
+                _updateFile = null;
+                _updateState = "failed";
+                return false;
+            }
         }
 
         private void SyncOne(string game)
@@ -365,13 +443,17 @@ namespace SaveCloud.UI
             foreach (var ig in scanNow?.InstalledWithoutSaves ?? new List<InstalledGame>())
             {
                 if (synced.Contains(ig.Name) || (_config.IgnoredGames ?? new List<string>()).Contains(ig.Name)) continue;
+                bool expected = ig.ExpectedFolders.Count > 0 && !ig.ExpectedFolderExists;
                 games.Add(new Dictionary<string, object>
                 {
                     ["name"] = ig.Name,
                     ["steamId"] = ig.SteamId,
-                    ["kind"] = "noSaves",
-                    ["message"] = "Installed, but its saves weren't found",
+                    ["kind"] = expected ? "notPlayed" : "noSaves",
+                    ["message"] = expected ? "Syncs once you've played it"
+                        : ig.ExpectedFolderExists ? "Its save folder has no save files (it may save somewhere unusual)"
+                        : "Installed, but its saves weren't found",
                     ["installPath"] = ig.Paths.FirstOrDefault(),
+                    ["autoFolders"] = ig.ExpectedFolders.Select(DisplayFolder).ToList(),
                 });
             }
             var hiddenTemplates = new HashSet<string>(_config.HiddenSuggestions ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
@@ -396,6 +478,7 @@ namespace SaveCloud.UI
             return new
             {
                 version = typeof(TrayApp).Assembly.GetName().Version.ToString(3),
+                update = new { state = _updateState, version = _update?.Version.ToString(3) },
                 machine = Environment.MachineName,
                 everConnected = !string.IsNullOrEmpty(_config.LastServerUrl),
                 busy = _busy,
@@ -405,6 +488,7 @@ namespace SaveCloud.UI
                 settings = new
                 {
                     _config.StartWithWindows,
+                    _config.AutoUpdate,
                     _config.SkipLauncherCloudGames,
                     customGames = (_config.CustomGames ?? new List<CustomGame>()).Select(c => new { c.Name, Folder = DisplayFolder(c.Pattern) }),
                     _config.IncludeConfigFiles,
@@ -433,9 +517,11 @@ namespace SaveCloud.UI
         }
 
         /// <summary>Where a template points on this PC, for display.</summary>
-        private string DisplayFolder(string template)
+        private string DisplayFolder(string template) => DisplayFolder(template, null);
+
+        private string DisplayFolder(string template, List<string> basePaths)
         {
-            try { return _scanner?.Paths.Resolve(template, new List<string>()) ?? template; }
+            try { return _scanner?.Paths.Resolve(template, basePaths ?? new List<string>()) ?? template; }
             catch { return template; }
         }
 
@@ -455,6 +541,12 @@ namespace SaveCloud.UI
             else { kind = "waiting"; message = g.ServerRevision != null ? "Downloads at the next sync" : message; }
 
             var remoteFolders = (g.RemoteRules ?? new List<string>()).Select(DisplayFolder).ToList();
+            var scan = _engine?.LastScan;
+            var auto = (scan?.AutoRules ?? new List<AutoRule>()).Where(a => a.Game == g.Name).ToList();
+            List<string> basePaths = null;
+            scan?.InstallPaths.TryGetValue(g.Name, out basePaths);
+            // Only mention automatic folders that actually hold this game's synced files.
+            var autoFolders = g.LocalFiles > 0 ? auto.Select(a => DisplayFolder(a.Pattern, basePaths)).Distinct().ToList() : new List<string>();
             var c = g.State?.Conflict;
             var activity = new[] { g.ServerUploadedUtc, g.State?.LastSyncUtc }.Where(d => d != null).DefaultIfEmpty(null).Max();
             return new
@@ -471,6 +563,7 @@ namespace SaveCloud.UI
                 serverUtc = g.ServerUploadedUtc,
                 activityUtc = activity,
                 remoteFolders,
+                autoFolders,
                 conflict = c == null ? null : new { localUtc = c.LocalNewestUtc, remoteUtc = c.RemoteNewestUtc, remoteMachine = c.RemoteMachine },
             };
         }
@@ -538,6 +631,18 @@ namespace SaveCloud.UI
                     Enqueue($"Adding {game}", () => { Rescan(); SyncOne(game); });
                     break;
                 }
+                case "rejectAuto":
+                    // "Wrong folder": never use these automatically found folders for this game again.
+                    foreach (var a in (_engine?.LastScan.AutoRules ?? new List<AutoRule>()).Where(a => a.Game == game))
+                        if (!_config.HiddenSuggestions.Contains(a.Pattern, StringComparer.OrdinalIgnoreCase)) _config.HiddenSuggestions.Add(a.Pattern);
+                    _config.Save();
+                    Enqueue("Updating", () => Rescan());
+                    break;
+                case "checkUpdate": Enqueue("Checking for updates", () => CheckForUpdate(install: _config.AutoUpdate)); break;
+                case "installUpdate":
+                    _config.LastUpdateTried = null;
+                    Enqueue("Downloading update", () => CheckForUpdate(install: true));
+                    break;
                 case "removeCustom":
                     _config.CustomGames.RemoveAll(c => c.Name == game);
                     _config.Save();
@@ -566,6 +671,10 @@ namespace SaveCloud.UI
                 case "StartWithWindows":
                     _config.StartWithWindows = (bool)value;
                     StartupRegistration.Apply(_config.StartWithWindows);
+                    break;
+                case "AutoUpdate":
+                    _config.AutoUpdate = (bool)value;
+                    if (_config.AutoUpdate) _nextUpdateCheck = DateTime.UtcNow;
                     break;
                 case "SkipLauncherCloudGames":
                     _config.SkipLauncherCloudGames = (bool)value;

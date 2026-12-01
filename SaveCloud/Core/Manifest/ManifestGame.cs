@@ -24,5 +24,8 @@ namespace SaveCloud.Core.Manifest
         public string Pattern { get; set; }
         public bool IsSave { get; set; }
         public bool IsConfig { get; set; }
+        /// <summary>Settles a file two games both match: a folder the user picked (+) beats the manifest (0), which
+        /// beats a folder SaveCloud found on its own (-).</summary>
+        public int Priority { get; set; }
     }
 }

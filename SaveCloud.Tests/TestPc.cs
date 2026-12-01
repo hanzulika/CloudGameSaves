@@ -4,6 +4,7 @@ using SaveCloud.Core.Remote;
 using SaveCloud.Core.Scan;
 using SaveCloud.Core.Sync;
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 
@@ -73,16 +74,27 @@ namespace SaveCloud.Tests
 
         public ScanResult Rescan()
         {
+            // Same steps as the app (TrayApp.Rescan / FullSync).
             var merged = GameScanner.WithCustomGames(Manifest, Config.CustomGames);
+            Scanner.RemoteRules = Engine.RemoteRules();
             var scan = Scanner.ScanAll(merged);
-            Engine.UpdateLocal(merged, scan);
+            Engine.UpdateLocal(scan.AllGames ?? merged, scan);
+            _scannedRules = SyncEngine.RulesKey(Engine.RemoteRules(onlyNew: true));
             return scan;
         }
+
+        private string _scannedRules = "";
 
         public List<GameSyncResult> Sync()
         {
             Rescan();
-            return Engine.SyncAll();
+            var results = Engine.SyncAll();
+            if (SyncEngine.RulesKey(Engine.RemoteRules(onlyNew: true)) != _scannedRules)
+            {
+                Rescan();
+                results = SyncEngine.Merge(results, Engine.SyncAll());
+            }
+            return results;
         }
 
         public void Dispose()

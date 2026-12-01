@@ -47,6 +47,11 @@ namespace SaveCloud.Platform
             lock (_lock) return _running.Contains(game);
         }
 
+        public bool AnyRunning
+        {
+            get { lock (_lock) return _running.Count > 0; }
+        }
+
         private int _polling;
 
         private void Poll()

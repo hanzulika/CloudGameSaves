@@ -69,6 +69,7 @@ const KIND = {
   launcherCloud:{ badge: "muted", icon: "i-cloud-up", label: "Launcher cloud",  group: "skipped" },
   remote:       { badge: "info",  icon: "i-pc",       label: "On another PC",   group: "waiting" },
   noSaves:      { badge: "muted", icon: "i-search",   label: "Saves not found", group: "skipped" },
+  notPlayed:    { badge: "muted", icon: "i-play",     label: "Not played yet",  group: "waiting" },
   tooLarge:     { badge: "muted", icon: "i-alert",    label: "Too large",       group: "skipped" },
 };
 const kindOf = g => KIND[g.kind] || KIND.waiting;
@@ -275,8 +276,14 @@ function card(g) {
   if (g.kind === "launcherCloud") {
     extra = `<div class="choice one"><button data-also="${esc(g.name)}"><b>Also sync with SaveCloud</b><small>Useful for PCs where it isn't installed through ${esc(LAUNCHER[g.store] || "this launcher")}</small></button></div>`;
   }
+  if (g.kind === "notPlayed" && (g.autoFolders || []).length) {
+    extra = `<div class="folders">${g.autoFolders.map(f => `<code title="${esc(f)}">${esc(f)}</code>`).join("")}</div>`;
+  }
+  if ((g.autoFolders || []).length && g.kind !== "notPlayed" && g.localFiles) {
+    extra += `<div class="auto" title="${esc(g.autoFolders.join("\n"))}">${icon("i-search")}Save folder found automatically</div>`;
+  }
   if (g.kind === "noSaves") {
-    extra = `${g.installPath ? `<div class="folders"><code title="${esc(g.installPath)}">${esc(g.installPath)}</code></div>` : ""}<div class="choice one"><button data-choose="${esc(g.name)}" data-start="${esc(g.installPath || "")}"><b>Choose save folder</b><small>Point SaveCloud at where this copy keeps its saves</small></button></div>`;
+    extra = `${(g.autoFolders || []).length ? `<div class="folders">${g.autoFolders.map(f => `<code title="${esc(f)}">${esc(f)}</code>`).join("")}</div>` : ""}${g.installPath ? `<div class="folders"><code title="${esc(g.installPath)}">${esc(g.installPath)}</code></div>` : ""}<div class="choice one"><button data-choose="${esc(g.name)}" data-start="${esc(g.installPath || "")}"><b>Choose save folder</b><small>Point SaveCloud at where this copy keeps its saves</small></button></div>`;
   }
   if (g.kind === "remote") {
     const where = (g.remoteFolders || []).map(f => `<code title="${esc(f)}">${esc(f)}</code>`).join("");
@@ -355,6 +362,14 @@ function renderSettings() {
   ];
   $("serverInfo").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
   $("version").textContent = state.version ? `SaveCloud ${state.version} · ${state.machine || ""}` : "";
+  const u = state.update || {};
+  const UPD = {
+    available: `Version ${esc(u.version)} is available. <button class="link" data-cmd="installUpdate">Install now</button>`,
+    downloading: `Downloading version ${esc(u.version)}…`,
+    ready: `Version ${esc(u.version)} installs as soon as no game is running.`,
+    failed: `Couldn't install version ${esc(u.version || "")}. <button class="link" data-cmd="installUpdate">Try again</button>`,
+  };
+  $("updateInfo").innerHTML = UPD[u.state] || "";
 }
 
 // ---- interactions -------------------------------------------------------------------------------------------
@@ -423,6 +438,7 @@ function openMenu(btn, game) {
   menuEl.innerHTML =
     (g.localFiles ? `<button data-act="openFolder">${icon("i-pc")}Open save folder</button>` : "") +
     (g.kind !== "conflict" && state.connection.state === "connected" ? `<button data-act="syncGame">${icon("i-sync")}Sync this game now</button>` : "") +
+    ((g.autoFolders || []).length ? `<button data-act="rejectAuto">${icon("i-search")}Wrong save folder</button>` : "") +
     `<button data-act="ignore">${icon("i-x")}Don't sync this game</button>`;
   document.body.appendChild(menuEl);
   const left = Math.min(r.right - 190, window.innerWidth - 200);
@@ -433,6 +449,8 @@ function openMenu(btn, game) {
     closeMenu();
     if (act === "openFolder") send("openFolder", { game });
     if (act === "syncGame") send("syncGame", { game });
+    if (act === "rejectAuto") confirm(`Wrong save folder for ${game}?`, `<p>SaveCloud found this folder by itself and will stop using it:</p><div class="folders">${g.autoFolders.map(f => `<code>${esc(f)}</code>`).join("")}</div><p>You can then choose the right folder. Files already on the server stay there.</p>`, "Stop using it")
+      .then(ok => ok && send("rejectAuto", { game }));
     if (act === "ignore") confirm(`Stop syncing ${game}?`, `<p>Its saves stay where they are on this PC and on the server. You can turn it back on in Settings.</p>`, "Stop syncing")
       .then(ok => ok && send("ignore", { game }));
   });
@@ -491,25 +509,25 @@ function mockState() {
   const conn = p.get("state") || "connected";
   const hrs = h => new Date(Date.now() - h * 3600e3).toISOString();
   return {
-    version: "2.0 preview", machine: "HANZU", everConnected: conn === "connected", busy: p.get("busy"), scanning: false,
+    version: "2.0 preview", machine: "DESKTOP", update: { state: "ready", version: "2.0.61" }, everConnected: conn === "connected", busy: p.get("busy"), scanning: false,
     lastSyncUtc: hrs(0.05),
-    connection: { state: conn, login: "hanzuioan5@gmail.com", tsLogin: "hanzuioan5@gmail.com", server: conn === "connected" || conn === "notAuthorized" ? "http://100.99.12.7:8765" : "", mode: "shared" },
+    connection: { state: conn, login: "you@example.com", tsLogin: "you@example.com", server: conn === "connected" || conn === "notAuthorized" ? "http://100.64.0.10:8765" : "", mode: "shared" },
     unknownGames: [
       { name: "Card Wars Kingdom", folder: "C:\\Games\\Card Wars Kingdom", template: "C:/Games/Card Wars Kingdom", source: "game folder (Unity)" },
     ],
     suggestions: [
-      { name: "Les Sims 4", folder: "C:\\Users\\Hanzu\\Documents\\Electronic Arts\\Les Sims 4\\saves", template: "<winDocuments>/Electronic Arts/Les Sims 4/saves", files: 12, bytes: 48000000, newestUtc: hrs(20), source: "Documents" },
+      { name: "Les Sims 4", folder: "C:\\Users\\you\\Documents\\Electronic Arts\\Les Sims 4\\saves", template: "<winDocuments>/Electronic Arts/Les Sims 4/saves", files: 12, bytes: 48000000, newestUtc: hrs(20), source: "Documents" },
       { name: "Bloodborne", folder: "D:\\Emulators\\shadPS4\\user\\savedata", template: "D:/Emulators/shadPS4/user/savedata", files: 3, bytes: 5400000, newestUtc: hrs(48), source: "shortcut" },
-      { name: "Card Wars", folder: "C:\\Users\\Hanzu\\AppData\\LocalLow\\Cartoon Network\\Card Wars", template: "<winLocalAppDataLow>/Cartoon Network/Card Wars", files: 4, bytes: 130000, newestUtc: hrs(200), source: "AppData\\LocalLow" },
+      { name: "Card Wars", folder: "C:\\Users\\you\\AppData\\LocalLow\\Cartoon Network\\Card Wars", template: "<winLocalAppDataLow>/Cartoon Network/Card Wars", files: 4, bytes: 130000, newestUtc: hrs(200), source: "AppData\\LocalLow" },
     ],
-    settings: { StartWithWindows: true, SkipLauncherCloudGames: true, customGames: [{ Name: "Minecraft (TLauncher)", Folder: "C:\\Users\\Hanzu\\AppData\\Roaming\\.minecraft\\saves" }], IncludeConfigFiles: false, HistoryToKeep: 10, ServerUrl: "", ExtraRoots: ["D:\\Emulators\\Games"], IgnoredGames: ["Desktop Goose"] },
+    settings: { StartWithWindows: true, SkipLauncherCloudGames: true, customGames: [{ Name: "Minecraft (TLauncher)", Folder: "C:\\Users\\you\\AppData\\Roaming\\.minecraft\\saves" }], IncludeConfigFiles: false, HistoryToKeep: 10, ServerUrl: "", ExtraRoots: ["D:\\Emulators\\Games"], IgnoredGames: ["Desktop Goose"] },
     games: [
-      { name: "Hollow Knight", steamId: 367520, kind: "conflict", localFiles: 4, localBytes: 812000, serverRev: 14, serverFrom: "HANZULAPTOP", conflict: { localUtc: hrs(26), remoteUtc: hrs(2), remoteMachine: "HANZULAPTOP" }, activityUtc: hrs(2) },
-      { name: "Elden Ring", steamId: 1245620, kind: "synced", localFiles: 2, localBytes: 28400000, serverRev: 31, serverFrom: "HANZU", serverUtc: hrs(3), activityUtc: hrs(3) },
-      { name: "Stardew Valley", steamId: 413150, kind: "running", localFiles: 6, localBytes: 3100000, serverRev: 52, serverFrom: "HANZU", activityUtc: hrs(0.1) },
-      { name: "Celeste", steamId: 504230, kind: "synced", localFiles: 3, localBytes: 96000, serverRev: 9, serverFrom: "HANZULAPTOP", serverLogin: "friend@gmail.com", serverUtc: hrs(30), activityUtc: hrs(30) },
-      { name: "Hades II", steamId: 1145350, kind: "synced", localFiles: 5, localBytes: 4500000, serverRev: 18, serverFrom: "HANZU", serverUtc: hrs(50), activityUtc: hrs(50) },
-      { name: "Grand Theft Auto: San Andreas", kind: "synced", localFiles: 8, localBytes: 1600000, serverRev: 3, serverFrom: "HANZU", serverUtc: hrs(200) },
+      { name: "Hollow Knight", steamId: 367520, kind: "conflict", localFiles: 4, localBytes: 812000, serverRev: 14, serverFrom: "LAPTOP", conflict: { localUtc: hrs(26), remoteUtc: hrs(2), remoteMachine: "LAPTOP" }, activityUtc: hrs(2) },
+      { name: "Elden Ring", steamId: 1245620, kind: "synced", localFiles: 2, localBytes: 28400000, serverRev: 31, serverFrom: "DESKTOP", serverUtc: hrs(3), activityUtc: hrs(3) },
+      { name: "Stardew Valley", steamId: 413150, kind: "running", localFiles: 6, localBytes: 3100000, serverRev: 52, serverFrom: "DESKTOP", activityUtc: hrs(0.1) },
+      { name: "Celeste", steamId: 504230, kind: "synced", localFiles: 3, localBytes: 96000, serverRev: 9, serverFrom: "LAPTOP", serverLogin: "friend@example.com", serverUtc: hrs(30), activityUtc: hrs(30) },
+      { name: "Hades II", steamId: 1145350, kind: "synced", localFiles: 5, localBytes: 4500000, serverRev: 18, serverFrom: "DESKTOP", serverUtc: hrs(50), activityUtc: hrs(50) },
+      { name: "Grand Theft Auto: San Andreas", kind: "synced", localFiles: 8, localBytes: 1600000, serverRev: 3, serverFrom: "DESKTOP", serverUtc: hrs(200) },
       { name: "The Witcher 3: Wild Hunt", steamId: 292030, kind: "notInstalled", serverRev: 40 },
       { name: "Terraria", steamId: 105600, kind: "error", localFiles: 12, localBytes: 5400000, message: "Server error 507: server disk is full" },
       { name: "Undertale", steamId: 391540, kind: "pending", localFiles: 1, localBytes: 12000, message: "Uploads in a moment" },
@@ -517,8 +535,10 @@ function mockState() {
       { name: "Cyberpunk 2077", steamId: 1091500, kind: "launcherCloud", store: "steam", message: "Steam Cloud already syncs this game", localFiles: 40, localBytes: 96000000 },
       { name: "Foundation", steamId: 690830, kind: "launcherCloud", store: "epic", message: "Epic Games cloud saves already syncs this game", localFiles: 5, localBytes: 3400000 },
       { name: "The Sims 4", steamId: 1222670, kind: "noSaves", message: "Installed, but its saves weren't found", installPath: "C:\\Games\\The Sims 4" },
-      { name: "Arclight", kind: "remote", serverFrom: "HANZU-PC", serverRev: 2, remoteFolders: ["C:\\Users\\Hanzu\\AppData\\Roaming\\Arclight\\saves"] },
-      { name: "Minecraft Dungeons", kind: "synced", localFiles: 2, localBytes: 220000, serverRev: 6, serverFrom: "HANZULAPTOP", serverUtc: hrs(90) },
+      { name: "Hollow Grove", kind: "notPlayed", message: "Syncs once you've played it", installPath: "C:\\Games\\Hollow Grove", autoFolders: ["C:\\Users\\you\\AppData\\LocalLow\\Mossy Studio\\Hollow Grove"] },
+      { name: "Timberborn", kind: "synced", serverRev: 4, serverFrom: "LAPTOP", serverUtc: new Date(Date.now() - 5400e3).toISOString(), localFiles: 6, localBytes: 18e6, autoFolders: ["C:\\Users\\you\\Documents\\Timberborn"] },
+      { name: "Arclight", kind: "remote", serverFrom: "DESKTOP", serverRev: 2, remoteFolders: ["C:\\Users\\you\\AppData\\Roaming\\Arclight\\saves"] },
+      { name: "Minecraft Dungeons", kind: "synced", localFiles: 2, localBytes: 220000, serverRev: 6, serverFrom: "LAPTOP", serverUtc: hrs(90) },
     ],
   };
 }

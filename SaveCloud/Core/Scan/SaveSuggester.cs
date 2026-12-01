@@ -30,15 +30,15 @@ namespace SaveCloud.Core.Scan
         private const int MaxSuggestions = 60;
         private const int MaxEntriesPerProbe = 600;
 
-        private static readonly Regex SaveDirName = new Regex(
+        internal static readonly Regex SaveDirName = new Regex(
             @"^(auto)?save(s|game|games|data|_data|files?|states?|slots?)?$|^save[ _-]?(games?|data|files?)$|^game[ _-]?saves?$|^saved[ _-]?games$|^savegames?$|^userdata[ _-]?saves?$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        private static readonly HashSet<string> SaveExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        internal static readonly HashSet<string> SaveExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             { ".sav", ".save", ".savegame", ".sl2", ".ess", ".rpgsave", ".gamesave", ".fos", ".lsv", ".sav2" };
 
         /// <summary>Vendors and apps whose folders are never game saves.</summary>
-        private static readonly HashSet<string> NotGames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        internal static readonly HashSet<string> NotGames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Microsoft", "Windows", "Google", "Mozilla", "Adobe", "NVIDIA", "NVIDIA Corporation", "AMD", "ATI", "Intel",
             "Apple", "Oracle", "Sun", "Java", "Packages", "Temp", "CrashDumps", "Discord", "Spotify", "Zoom",
@@ -159,11 +159,11 @@ namespace SaveCloud.Core.Scan
         }
 
         /// <summary>A direct subfolder with a save-like name ("saves", "SaveGames", "savedata", ...), if any.</summary>
-        private static string SaveSubfolder(string dir)
+        internal static string SaveSubfolder(string dir)
             => Dirs(dir).FirstOrDefault(d => SaveDirName.IsMatch(Path.GetFileName(d)));
 
         /// <summary>Breadth-first search (bounded) for a save-named folder inside an install folder.</summary>
-        private static string FindSaveDir(string root, int depth)
+        internal static string FindSaveDir(string root, int depth)
         {
             var level = new List<string> { root };
             int visited = 0;
@@ -182,7 +182,7 @@ namespace SaveCloud.Core.Scan
             return null;
         }
 
-        private static bool LooksLikeSaves(string dir, int depth)
+        internal static bool LooksLikeSaves(string dir, int depth)
         {
             if (SaveSubfolder(dir) != null || HasSaveFiles(dir)) return true;
             if (depth <= 1) return false;
@@ -195,7 +195,7 @@ namespace SaveCloud.Core.Scan
             return false;
         }
 
-        private static bool HasSaveFiles(string dir)
+        internal static bool HasSaveFiles(string dir)
         {
             try
             {
@@ -263,7 +263,7 @@ namespace SaveCloud.Core.Scan
 
         private string Folder(string token) => _env.Folders.TryGetValue(token, out var f) && Directory.Exists(f) ? f : null;
 
-        private static IEnumerable<string> Dirs(string dir)
+        internal static IEnumerable<string> Dirs(string dir)
         {
             try
             {

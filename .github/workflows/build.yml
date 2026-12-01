@@ -29,6 +29,13 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Stamp version (the app compares it with the latest release to update itself)
+        shell: pwsh
+        run: |
+          $f = "SaveCloud/Properties/AssemblyInfo.cs"
+          (Get-Content $f) -replace '"2\.0\.0\.0"', '"2.0.${{ github.run_number }}.0"' | Set-Content $f
+          Select-String -Path $f -Pattern 'AssemblyVersion'
+
       - name: Test (includes end-to-end tests against the Python server)
         run: dotnet test SaveCloud.Tests -c Release
 

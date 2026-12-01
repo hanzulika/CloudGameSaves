@@ -49,6 +49,10 @@ namespace SaveCloud.Core.Scan
         public List<InstalledGame> InstalledWithoutSaves { get; } = new List<InstalledGame>();
         /// <summary>Game folders (engine/SDK footprint) that match no known game.</summary>
         public List<InstallCandidate> UnknownGameFolders { get; } = new List<InstallCandidate>();
+        /// <summary>Save folders SaveCloud worked out by itself (see <see cref="SaveLocator"/>), already included in the scan.</summary>
+        public List<AutoRule> AutoRules { get; } = new List<AutoRule>();
+        /// <summary>The game list this scan used: the manifest, the user's games and the automatically found folders.</summary>
+        public IList<ManifestGame> AllGames { get; set; }
     }
 
     public class InstalledGame
@@ -56,6 +60,10 @@ namespace SaveCloud.Core.Scan
         public string Name { get; set; }
         public long? SteamId { get; set; }
         public List<string> Paths { get; set; } = new List<string>();
+        /// <summary>Where its saves will appear once it's played (found automatically), as templates.</summary>
+        public List<string> ExpectedFolders { get; set; } = new List<string>();
+        /// <summary>One of those folders exists but holds no save files (e.g. a Unity game that saves to the registry).</summary>
+        public bool ExpectedFolderExists { get; set; }
     }
 
     /// <summary>Finds installed games and their save files using the Ludusavi manifest plus the user's own games.</summary>
@@ -79,8 +87,13 @@ namespace SaveCloud.Core.Scan
         public PathTemplate Paths => _paths;
         public PathEnvironment Env => _env;
 
+        private const int UserPriority = 100000;
+
+        /// <summary>Rules from the server, by game name, for games added by hand or found automatically on other PCs.</summary>
+        public Dictionary<string, List<string>> RemoteRules { get; set; }
+
         /// <summary>The manifest plus the user's custom games (a custom game with a manifest name adds folders to it).</summary>
-        public static List<ManifestGame> WithCustomGames(IList<ManifestGame> manifest, IEnumerable<CustomGame> custom)
+        public static List<ManifestGame> WithCustomGames(IList<ManifestGame> manifest, IEnumerable<CustomGame> custom, bool auto = false)
         {
             var result = manifest.ToList();
             var byName = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -89,7 +102,8 @@ namespace SaveCloud.Core.Scan
             foreach (var c in custom ?? Enumerable.Empty<CustomGame>())
             {
                 if (string.IsNullOrWhiteSpace(c?.Name) || string.IsNullOrWhiteSpace(c.Pattern)) continue;
-                var rule = new FileRule { Pattern = c.Pattern, IsSave = true };
+                if (byName.TryGetValue(c.Name, out int j) && result[j].Files.Any(r => r.Pattern == c.Pattern)) continue;
+                var rule = new FileRule { Pattern = c.Pattern, IsSave = true, Priority = auto ? -UserPriority : UserPriority };
                 if (byName.TryGetValue(c.Name, out int i))
                 {
                     var g = result[i];
@@ -109,12 +123,65 @@ namespace SaveCloud.Core.Scan
             return result;
         }
 
-        /// <summary>Scans every game in the manifest. Takes a few seconds; run it off the UI thread.</summary>
+        /// <summary>
+        /// Scans every game in the manifest, then works out save folders for installed games whose saves weren't found
+        /// (engine conventions, folders named after the game, what other PCs use) and scans again with those.
+        /// Takes a few seconds; run it off the UI thread.
+        /// </summary>
         public ScanResult ScanAll(IList<ManifestGame> manifest, CancellationToken ct = default)
         {
             var sw = Stopwatch.StartNew();
+            var result = ScanCore(manifest, null, ct);
+            var used = manifest;
+
+            List<AutoRule> auto;
+            try { auto = FindAutoRules(result, manifest); }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Finding save folders automatically failed: {ex.Message}");
+                auto = new List<AutoRule>();
+            }
+            if (auto.Count > 0)
+            {
+                used = WithCustomGames(manifest, auto.Select(a => new CustomGame { Name = a.Game, Pattern = a.Pattern }), auto: true);
+                var extra = auto.Where(a => a.InstallPath != null)
+                    .GroupBy(a => a.Game, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.Select(a => a.InstallPath).Distinct(_env.Comparer).ToList(), StringComparer.Ordinal);
+                result = ScanCore(used, extra, ct);
+                foreach (var a in auto) Logger.Info($"Save folder for {a.Game}: {a.Pattern} ({a.Reason}{(a.Exists ? "" : ", not created yet")})");
+            }
+            result.AutoRules.AddRange(auto);
+            result.AllGames = used;
+            foreach (var ig in result.InstalledWithoutSaves)
+            {
+                ig.ExpectedFolders = auto.Where(a => a.Game == ig.Name).Select(a => a.Pattern).ToList();
+                ig.ExpectedFolderExists = auto.Any(a => a.Game == ig.Name && a.Exists);
+            }
+
+            try
+            {
+                result.Suggestions.AddRange(new SaveSuggester(_env, _config, _paths).Find(result, used));
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Looking for other save folders failed: {ex.Message}");
+            }
+
+            Logger.Info($"Scan finished in {sw.ElapsedMilliseconds} ms: {result.Games.Count} games with saves, " +
+                        $"{result.Skipped.Count} skipped, {auto.Select(a => a.Game).Distinct().Count()} with save folders found automatically, " +
+                        $"{result.Suggestions.Count} possible save folders, {result.InstallPaths.Count} installed games recognised");
+            return result;
+        }
+
+        private ScanResult ScanCore(IList<ManifestGame> manifest, Dictionary<string, List<string>> extraInstalls, CancellationToken ct)
+        {
             var result = new ScanResult();
             var installs = FindInstallFolders(manifest, out _storeByPath);
+            foreach (var kv in extraInstalls ?? new Dictionary<string, List<string>>())
+            {
+                if (!installs.TryGetValue(kv.Key, out var list)) installs[kv.Key] = list = new List<string>();
+                foreach (var p in kv.Value) if (!list.Contains(p, _env.Comparer)) list.Add(p);
+            }
             foreach (var kv in installs) result.InstallPaths[kv.Key] = kv.Value;
 
             var ignored = new HashSet<string>(_config.IgnoredGames ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
@@ -162,21 +229,98 @@ namespace SaveCloud.Core.Scan
             var matchedPaths = new HashSet<string>(installs.Values.SelectMany(v => v), _env.Comparer);
             foreach (var c in _env.Installs.Where(c => c.IsGameFolder && !matchedPaths.Contains(c.Path)))
                 result.UnknownGameFolders.Add(c);
-
-            try
-            {
-                result.Suggestions.AddRange(new SaveSuggester(_env, _config, _paths).Find(result, manifest));
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn($"Looking for other save folders failed: {ex.Message}");
-            }
-
-            Logger.Info($"Scan finished in {sw.ElapsedMilliseconds} ms: {result.Games.Count} games with saves, " +
-                        $"{result.Skipped.Count} skipped, {result.Suggestions.Count} possible save folders, " +
-                        $"{installs.Count} installed games recognised");
             return result;
         }
+
+        /// <summary>Name shown for a game folder that matches no known game.</summary>
+        public static string UnknownName(InstallCandidate c)
+            => !string.IsNullOrWhiteSpace(c.DisplayName) ? c.DisplayName
+               : c.Hints?.FirstOrDefault() ?? GameFolderFinder.Clean(Path.GetFileName(c.Path.TrimEnd('\\', '/')));
+
+        /// <summary>
+        /// Save folders for games found on this PC whose saves the manifest didn't find:
+        /// <list type="bullet">
+        /// <item>known games: folders that exist now (engine conventions, named after the game, Steam emulators)</item>
+        /// <item>unknown game folders: the same, plus engine save folders that will exist once the game is played</item>
+        /// <item>any game here: the folders other PCs use for it (from the server), if they're ordinary save locations</item>
+        /// </list>
+        /// </summary>
+        private List<AutoRule> FindAutoRules(ScanResult first, IList<ManifestGame> manifest)
+        {
+            var locator = new SaveLocator(_env, _paths);
+            var hidden = new HashSet<string>(_config.HiddenSuggestions ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            var ignored = new HashSet<string>(_config.IgnoredGames ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            var byName = manifest.GroupBy(g => g.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            var claimed = first.Games.SelectMany(g => g.Files.Select(f => Path.GetDirectoryName(f.ActualPath)))
+                .Concat(first.SkippedGames.SelectMany(s => s.Folders ?? new List<string>()))
+                .Where(d => d != null).Distinct(_env.Comparer).ToList();
+            var remote = new Dictionary<string, string>(StringComparer.Ordinal); // normalized -> server name
+            foreach (var k in (RemoteRules ?? new Dictionary<string, List<string>>()).Keys)
+            {
+                string n = NormalizeName(k);
+                if (n.Length > 0 && !remote.ContainsKey(n)) remote[n] = k;
+            }
+
+            var rules = new List<AutoRule>();
+            var present = new Dictionary<string, string>(StringComparer.Ordinal); // game -> an install folder (or null)
+
+            foreach (var ig in first.InstalledWithoutSaves)
+            {
+                if (ignored.Contains(ig.Name)) continue;
+                byName.TryGetValue(ig.Name, out var mg);
+                var names = new List<string> { ig.Name };
+                if (mg != null) names.AddRange(mg.InstallDirs);
+                foreach (var p in ig.Paths)
+                {
+                    names.Add(GameFolderFinder.Clean(Path.GetFileName(p.TrimEnd('\\', '/'))));
+                    rules.AddRange(locator.Locate(ig.Name, p, names, ig.SteamId, includeExpected: false));
+                }
+                present[ig.Name] = ig.Paths.FirstOrDefault();
+            }
+
+            foreach (var u in first.UnknownGameFolders)
+            {
+                if (hidden.Contains(_paths.ToTemplate(u.Path))) continue;
+                string name = UnknownName(u);
+                // Same game already on the server under a slightly different spelling: use the server's name.
+                if (remote.TryGetValue(NormalizeName(name), out var serverName)) name = serverName;
+                if (string.IsNullOrWhiteSpace(name) || ignored.Contains(name) || byName.ContainsKey(name)) continue;
+                var names = new List<string> { name, GameFolderFinder.Clean(Path.GetFileName(u.Path.TrimEnd('\\', '/'))) };
+                names.AddRange(u.Hints ?? new List<string>());
+                rules.AddRange(locator.Locate(name, u.Path, names, u.SteamAppId, includeExpected: true));
+                if (!present.ContainsKey(name)) present[name] = u.Path;
+            }
+
+            foreach (var g in first.Games) if (!present.ContainsKey(g.Name)) present[g.Name] = g.InstallPaths.FirstOrDefault();
+            if (RemoteRules != null)
+                foreach (var kv in present)
+                {
+                    if (!remote.TryGetValue(NormalizeName(kv.Key), out var serverName) || serverName != kv.Key) continue;
+                    byName.TryGetValue(kv.Key, out var mg);
+                    foreach (var r in RemoteRules[serverName])
+                    {
+                        if (mg != null && mg.Files.Any(f => f.Pattern == r)) continue;
+                        if (!SaveLocator.IsSafeSharedRule(r))
+                        {
+                            Logger.Warn($"Not using the server's save folder for {kv.Key}: {r} is not an ordinary save location");
+                            continue;
+                        }
+                        rules.Add(new AutoRule { Game = kv.Key, Pattern = r, Reason = "the folder other PCs use", InstallPath = kv.Value, Exists = true });
+                    }
+                }
+
+            return rules
+                .Where(r => !hidden.Contains(r.Pattern))
+                .Where(r => r.Folder == null || !claimed.Any(c => IsInsideOrSame(c, r.Folder) || IsInsideOrSame(r.Folder, c)))
+                .GroupBy(r => (r.Game, r.Pattern))
+                .Select(g => g.First())
+                .ToList();
+        }
+
+        private bool IsInsideOrSame(string path, string folder)
+            => path.Equals(folder, _env.Comparison) ||
+               (path.Length > folder.Length && path.StartsWith(folder, _env.Comparison) &&
+                (path[folder.Length] == '\\' || path[folder.Length] == '/'));
 
         /// <summary>
         /// The launcher whose own cloud already syncs this game on this PC, or null. A game only counts when it was
@@ -212,8 +356,12 @@ namespace SaveCloud.Core.Scan
                 if (!rule.IsSave && !(rule.IsConfig && _config.IncludeConfigFiles)) continue;
                 bool needsBase = rule.Pattern.StartsWith("<base>", StringComparison.OrdinalIgnoreCase);
                 if (needsBase && basePaths.Count == 0) continue;
-                files.AddRange(_paths.Expand(rule.Pattern, basePaths, names, game.SteamId));
+                var hits = _paths.Expand(rule.Pattern, basePaths, names, game.SteamId);
+                foreach (var h in hits) h.PatternSpecificity += rule.Priority;
+                files.AddRange(hits);
             }
+            // Folders picked by hand or found automatically hold whole folders: leave out logs, caches and crash dumps.
+            if (game.Custom) files.RemoveAll(f => SaveLocator.IsNoise(f.Template));
             // Keep single-game rescans consistent with the last full scan: files owned by another game stay with it.
             var owners = _owners;
             if (owners != null)
@@ -251,8 +399,8 @@ namespace SaveCloud.Core.Scan
             foreach (var g in games)
                 foreach (var f in g.Files)
                 {
-                    // A game the user added by hand always wins: they pointed at that folder on purpose.
-                    int spec = f.PatternSpecificity + (g.Manifest.Custom ? 100000 : 0);
+                    // A folder the user picked always wins; one SaveCloud guessed always loses (see FileRule.Priority).
+                    int spec = f.PatternSpecificity;
                     if (!owner.TryGetValue(f.ActualPath, out var cur) || spec > cur.spec
                         || (spec == cur.spec && g.InstallPaths.Count > cur.game.InstallPaths.Count))
                         owner[f.ActualPath] = (g, spec);

@@ -12,11 +12,11 @@ namespace SaveCloud.Tests
         private const string StatusJson = @"{
   ""Version"": ""1.104.4"",
   ""BackendState"": ""Running"",
-  ""Self"": { ""HostName"": ""hanzulaptop"", ""DNSName"": ""hanzulaptop.tail14f384.ts.net."", ""TailscaleIPs"": [""100.80.1.2""], ""UserID"": 111, ""Online"": true },
-  ""MagicDNSSuffix"": ""tail14f384.ts.net"",
+  ""Self"": { ""HostName"": ""gaming-laptop"", ""DNSName"": ""gaming-laptop.tailexample.ts.net."", ""TailscaleIPs"": [""100.80.1.2""], ""UserID"": 111, ""Online"": true },
+  ""MagicDNSSuffix"": ""tailexample.ts.net"",
   ""Peer"": {
-    ""nodekey:aa"": { ""HostName"": ""minecraft"", ""DNSName"": ""minecraft.tail14f384.ts.net."", ""TailscaleIPs"": [""100.90.0.5"", ""fd7a:115c:a1e0::5""], ""Online"": true, ""UserID"": 111 },
-    ""nodekey:bb"": { ""HostName"": ""savecloud"", ""DNSName"": ""savecloud.tail14f384.ts.net."", ""TailscaleIPs"": [""100.99.0.9"", ""fd7a:115c:a1e0::9""], ""Online"": true, ""UserID"": 111 },
+    ""nodekey:aa"": { ""HostName"": ""minecraft"", ""DNSName"": ""minecraft.tailexample.ts.net."", ""TailscaleIPs"": [""100.90.0.5"", ""fd7a:115c:a1e0::5""], ""Online"": true, ""UserID"": 111 },
+    ""nodekey:bb"": { ""HostName"": ""savecloud"", ""DNSName"": ""savecloud.tailexample.ts.net."", ""TailscaleIPs"": [""100.99.0.9"", ""fd7a:115c:a1e0::9""], ""Online"": true, ""UserID"": 111 },
     ""nodekey:cc"": { ""HostName"": ""old-pc"", ""DNSName"": """", ""TailscaleIPs"": [""100.70.0.1""], ""Online"": false, ""UserID"": 111 }
   },
   ""User"": { ""111"": { ""ID"": 111, ""LoginName"": ""hanzu@example.com"", ""DisplayName"": ""Hanzu"" } }
