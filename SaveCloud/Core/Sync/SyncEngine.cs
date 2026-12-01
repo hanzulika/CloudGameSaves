@@ -117,6 +117,15 @@ namespace SaveCloud.Core.Sync
         public static string RulesKey(Dictionary<string, List<string>> rules)
             => string.Join("\n", rules.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + string.Join("|", kv.Value)));
 
+        /// <summary>".exe" from "&lt;winAppData&gt;/Game/run.exe". Not Path.GetExtension: on .NET Framework it rejects '&lt;'.</summary>
+        private static string ExtensionOf(string template)
+        {
+            // Windows ignores trailing dots and spaces: "run.exe. " is run.exe.
+            string name = template.Substring(template.LastIndexOf('/') + 1).TrimEnd(' ', '.');
+            int dot = name.LastIndexOf('.');
+            return dot < 0 ? "" : name.Substring(dot);
+        }
+
         /// <summary>Results of a second pass replace the first pass's only where the second pass did something.</summary>
         public static List<GameSyncResult> Merge(List<GameSyncResult> first, List<GameSyncResult> second)
         {
@@ -430,7 +439,7 @@ namespace SaveCloud.Core.Sync
 
             if (mg.Custom)
             {
-                var risky = head.Files.Where(f => BlockedExtensions.Contains(Path.GetExtension(f.Path))).Select(f => f.Path).ToList();
+                var risky = head.Files.Where(f => BlockedExtensions.Contains(ExtensionOf(f.Path))).Select(f => f.Path).ToList();
                 if (risky.Count > 0)
                 {
                     Logger.Warn($"Refusing to restore {name} revision {head.Revision} from {head.UploadedBy}: program files in the save: " +

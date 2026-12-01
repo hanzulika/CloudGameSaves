@@ -214,6 +214,21 @@ namespace SaveCloud.Tests
             Assert.Null(b.Read("winAppData", Path.Combine("Microsoft", "Windows", "Start Menu", "Programs", "Startup", "run.txt")));
         }
 
+        [Fact]
+        public void ProgramFiles_InAHandAddedFolder_AreNeverRestored()
+        {
+            var a = Pc("A");
+            a.Config.CustomGames.Add(new CustomGame { Name = "Arclight", Pattern = "<winAppData>/Arclight/saves" });
+            a.Write("winAppData", Path.Combine("Arclight", "saves", "slot.sav"), "ok");
+            a.Write("winAppData", Path.Combine("Arclight", "saves", "helper.exe."), "MZ");
+            a.Sync();
+
+            var b = Pc("B");
+            b.Config.CustomGames.Add(new CustomGame { Name = "Arclight", Pattern = "<winAppData>/Arclight/saves" });
+            Assert.Contains(b.Sync(), r => r.Game == "Arclight" && r.Action == SyncAction.Error);
+            Assert.Null(b.Read("winAppData", Path.Combine("Arclight", "saves", "slot.sav")));
+        }
+
         [Theory]
         [InlineData("<winLocalAppDataLow>/S/G/Player.log", true)]
         [InlineData("<winLocalAppDataLow>/S/G/Unity/Analytics/x.json", true)]
